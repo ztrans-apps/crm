@@ -1,6 +1,11 @@
 // Message service - handles message business logic
 import { BaseService } from './base.service'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MediaAttachment } from '@/lib/types/chat'
+import { inboxCacheKey, invalidateInboxCache, withInboxCache } from '@/lib/cache/inbox-cache'
+
+const QUOTED_MESSAGE_COLUMNS = 'id, content, sender_type, is_from_me, sender_id, media_url, message_type, whatsapp_message_id'
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface SendMessageParams {
   sessionId: string
@@ -14,8 +19,8 @@ export interface SendMessageParams {
 export class MessageService extends BaseService {
   private serviceUrl: string
 
-  constructor() {
-    super()
+  constructor(supabaseClient?: SupabaseClient) {
+    super(supabaseClient)
     // Use Next.js API route as proxy to WhatsApp service
     this.serviceUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
   }
@@ -24,6 +29,13 @@ export class MessageService extends BaseService {
    * Get messages for a conversation with pagination
    */
   async getMessages(conversationId: string, limit: number = 20, offset: number = 0) {
+    return withInboxCache(
+      inboxCacheKey('thread', conversationId, limit, offset),
+      () => this.queryMessages(conversationId, limit, offset)
+    )
+  }
+
+  private async queryMessages(conversationId: string, limit: number, offset: number) {
     try {
       this.log('MessageService', 'Getting messages', { conversationId, limit, offset })
 
@@ -48,108 +60,103 @@ export class MessageService extends BaseService {
 
       // Reverse to show oldest first (for chat display)
       const reversedData = (data || []).reverse()
+      const contact = conversation?.contact || null
+      const quotedByKey = await this.loadQuotedMessages(conversationId, reversedData)
 
-      // Get unique sender IDs
-      const senderIds = [...new Set(reversedData.map(m => m.sender_id).filter(Boolean))]
-      
-      // Fetch sender profiles separately
+      const senderIds = new Set<string>()
+      for (const msg of reversedData) {
+        if (msg.sender_id) senderIds.add(msg.sender_id)
+      }
+      for (const quoted of quotedByKey.values()) {
+        if (quoted?.sender_id) senderIds.add(quoted.sender_id)
+      }
+
+      // One profile lookup for senders and quoted senders (was one query per quote).
       let senderProfiles: Record<string, any> = {}
-      if (senderIds.length > 0) {
+      if (senderIds.size > 0) {
         const { data: profiles } = await this.supabase
           .from('profiles')
           .select('id, full_name, email, avatar_url')
-          .in('id', senderIds)
-        
+          .in('id', [...senderIds])
+
         if (profiles) {
-          senderProfiles = profiles.reduce((acc, profile) => {
+          senderProfiles = profiles.reduce((acc: Record<string, any>, profile: any) => {
             acc[profile.id] = profile
             return acc
-          }, {} as Record<string, any>)
+          }, {})
         }
       }
 
-      // Attach sender info to messages
-      const messagesWithSenders = reversedData.map(msg => ({
-        ...msg,
-        sent_by_user: msg.sender_id ? senderProfiles[msg.sender_id] : null
-      }))
+      const messagesWithQuoted = reversedData.map((msg: any) => {
+        const quoted = msg.quoted_message_id ? quotedByKey.get(msg.quoted_message_id) : null
+        const quotedMessage = quoted
+          ? {
+              ...quoted,
+              sent_by_user: quoted.sender_id ? senderProfiles[quoted.sender_id] || null : null,
+              contact,
+            }
+          : null
+
+        return {
+          ...msg,
+          sent_by_user: msg.sender_id ? senderProfiles[msg.sender_id] || null : null,
+          contact,
+          quoted_message: quotedMessage,
+        }
+      })
 
       console.log('📋 getMessages result:', {
         conversationId,
-        totalMessages: messagesWithSenders.length,
-        sampleMessage: messagesWithSenders[0] ? {
-          id: messagesWithSenders[0].id,
-          sender_id: messagesWithSenders[0].sender_id,
-          sent_by_user: messagesWithSenders[0].sent_by_user,
-          has_sent_by_user: !!messagesWithSenders[0].sent_by_user
+        totalMessages: messagesWithQuoted.length,
+        sampleMessage: messagesWithQuoted[0] ? {
+          id: messagesWithQuoted[0].id,
+          sender_id: messagesWithQuoted[0].sender_id,
+          sent_by_user: messagesWithQuoted[0].sent_by_user,
+          has_sent_by_user: !!messagesWithQuoted[0].sent_by_user
         } : null
       })
-
-      // Fetch quoted messages if any
-      const messagesWithQuoted = await Promise.all(
-        messagesWithSenders.map(async (msg) => {
-          let quotedMessage = null
-          
-          if (msg.quoted_message_id) {
-            // Find quoted message by whatsapp_message_id OR by id
-            // Use maybeSingle() to avoid 406 error when not found
-            let { data: quoted } = await this.supabase
-              .from('messages')
-              .select('id, content, sender_type, is_from_me, sender_id, media_url, message_type')
-              .eq('whatsapp_message_id', msg.quoted_message_id)
-              .eq('conversation_id', conversationId)
-              .maybeSingle()
-            
-            // If not found by whatsapp_message_id, try by id (for CRM messages)
-            if (!quoted) {
-              // Only try by id if quoted_message_id looks like a UUID
-              const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(msg.quoted_message_id)
-              
-              if (isUUID) {
-                const result = await this.supabase
-                  .from('messages')
-                  .select('id, content, sender_type, is_from_me, sender_id, media_url, message_type')
-                  .eq('id', msg.quoted_message_id)
-                  .eq('conversation_id', conversationId)
-                  .maybeSingle()
-                
-                quoted = result.data
-              }
-            }
-            
-            if (quoted) {
-              // Get sender profile if exists
-              let quotedSentByUser = null
-              if (quoted.sender_id) {
-                const { data: profile } = await this.supabase
-                  .from('profiles')
-                  .select('id, full_name')
-                  .eq('id', quoted.sender_id)
-                  .single()
-                
-                quotedSentByUser = profile
-              }
-              
-              quotedMessage = {
-                ...quoted,
-                sent_by_user: quotedSentByUser,
-                contact: conversation?.contact || null
-              }
-            }
-          }
-
-          return {
-            ...msg,
-            contact: conversation?.contact || null,
-            quoted_message: quotedMessage
-          }
-        })
-      )
 
       return messagesWithQuoted
     } catch (error) {
       this.handleError(error, 'MessageService.getMessages')
     }
+  }
+
+  /**
+   * Resolve every quoted message on the page in two queries at most:
+   * one by WhatsApp id, one by CRM id. The previous code queried once per message.
+   */
+  private async loadQuotedMessages(conversationId: string, messages: any[]) {
+    const quotedIds = [...new Set(messages.map((msg) => msg.quoted_message_id).filter(Boolean))]
+    const found = new Map<string, any>()
+    if (quotedIds.length === 0) return found
+
+    const { data: byWhatsappId } = await this.supabase
+      .from('messages')
+      .select(QUOTED_MESSAGE_COLUMNS)
+      .eq('conversation_id', conversationId)
+      .in('whatsapp_message_id', quotedIds)
+
+    for (const row of byWhatsappId || []) {
+      if (row.whatsapp_message_id) found.set(row.whatsapp_message_id, row)
+      if (row.id) found.set(row.id, row)
+    }
+
+    const missingUuids = quotedIds.filter((id) => !found.has(id) && UUID_RE.test(id))
+    if (missingUuids.length > 0) {
+      const { data: byId } = await this.supabase
+        .from('messages')
+        .select(QUOTED_MESSAGE_COLUMNS)
+        .eq('conversation_id', conversationId)
+        .in('id', missingUuids)
+
+      for (const row of byId || []) {
+        if (row.id) found.set(row.id, row)
+        if (row.whatsapp_message_id) found.set(row.whatsapp_message_id, row)
+      }
+    }
+
+    return found
   }
 
   /**
@@ -359,6 +366,7 @@ export class MessageService extends BaseService {
           })
           .eq('id', params.conversationId)
 
+        invalidateInboxCache()
         return {
           success: true,
           messageId: savedMessage.id,
@@ -375,6 +383,7 @@ export class MessageService extends BaseService {
           })
           .eq('id', savedMessage.id)
 
+        invalidateInboxCache()
         throw whatsappError
       }
     } catch (error) {
@@ -440,6 +449,7 @@ export class MessageService extends BaseService {
         this.handleError(error, 'MessageService.markMessagesAsRead')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'MessageService.markMessagesAsRead')
@@ -489,6 +499,7 @@ export class MessageService extends BaseService {
         this.handleError(error, 'MessageService.deleteMessage')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'MessageService.deleteMessage')
@@ -499,15 +510,21 @@ export class MessageService extends BaseService {
    * Search messages
    */
   async searchMessages(conversationId: string, query: string) {
+    return withInboxCache(inboxCacheKey('search', conversationId, query), () => this.querySearchMessages(conversationId, query))
+  }
+
+  private async querySearchMessages(conversationId: string, query: string) {
     try {
       this.log('MessageService', 'Searching messages', { conversationId, query })
 
+      const safe = query.replace(/[%_\\,]/g, ' ').trim().slice(0, 80)
       const { data, error } = await this.supabase
         .from('messages')
         .select('*')
         .eq('conversation_id', conversationId)
-        .ilike('content', `%${query}%`)
+        .ilike('content', `%${safe}%`)
         .order('created_at', { ascending: false })
+        .limit(100)
 
       if (error) {
         this.handleError(error, 'MessageService.searchMessages')

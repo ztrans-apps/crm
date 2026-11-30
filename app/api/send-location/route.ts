@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { sendLocationViaBaileys } from '@/lib/whatsapp/direct-send'
 import { normalizeWhatsAppRecipient } from '@/lib/whatsapp/phone'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 export async function POST(request: NextRequest) {
   try {
@@ -100,6 +101,8 @@ export async function POST(request: NextRequest) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', conversationId)
+
+    invalidateInboxCache()
 
     return NextResponse.json({
       success: true,

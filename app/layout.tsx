@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import "leaflet/dist/leaflet.css";
 import { TenantProvider } from "@core/tenant/context";
+import InboxCacheConfig from "@/components/inbox/InboxCacheConfig";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -30,6 +31,7 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
         <TenantProvider>
+          <InboxCacheConfig />
           {children}
         </TenantProvider>
       </body>

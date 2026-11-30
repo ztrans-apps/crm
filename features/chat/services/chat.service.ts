@@ -7,6 +7,7 @@ import type { UserRole } from '@/lib/rbac/chat-permissions'
 import type { SendMessageParams } from './message.service'
 import type { ConversationFilters } from './conversation.service'
 import type { ContactMetadata } from './contact.service'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 /**
  * Main chat service that orchestrates all chat-related operations
@@ -494,6 +495,7 @@ export class ChatService extends BaseService {
         this.handleError(error, 'ChatService.applyLabel')
       }
 
+      invalidateInboxCache()
       return data
     } catch (error) {
       this.handleError(error, 'ChatService.applyLabel')
@@ -514,6 +516,7 @@ export class ChatService extends BaseService {
         this.handleError(error, 'ChatService.removeLabel')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'ChatService.removeLabel')

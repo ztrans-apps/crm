@@ -19,7 +19,9 @@
     "test:service": "vitest run tests/service",
     "test:integration": "vitest run tests/integration",
     "test:watch": "vitest watch",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "bench:inbox": "tsx scripts/bench-inbox-cache.ts",
+    "cache:clear-inbox": "node scripts/clear-inbox-cache.mjs"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.3.12",

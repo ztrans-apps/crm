@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { sendMediaViaBaileys } from '@/lib/whatsapp/direct-send'
 import { normalizeWhatsAppRecipient } from '@/lib/whatsapp/phone'
 import { resolveQuotedContextForBaileys } from '@/lib/whatsapp/quote-context'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 export async function POST(request: NextRequest) {
   try {
@@ -148,6 +149,8 @@ export async function POST(request: NextRequest) {
     }
 
     await supabase.from('conversations').update(updateData).eq('id', conversationId)
+
+    invalidateInboxCache()
 
     return NextResponse.json({
       success: true,

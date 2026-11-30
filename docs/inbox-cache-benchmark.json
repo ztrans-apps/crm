@@ -1,0 +1,91 @@
+{
+  "measuredAt": "2026-11-30T10:55:10.457Z",
+  "dataset": {
+    "conversations": 400,
+    "threadsOpened": 8,
+    "messagesPerThread": 25,
+    "quotesPerThread": 15
+  },
+  "timingModel": {
+    "description": "Seeded in-memory stand-in for Supabase. Each query waits 1.5ms plus 0.04ms per returned row. Embedded contact/label selects multiply the per-row cost by 4. Not a production Postgres EXPLAIN.",
+    "latencyMs": 1.5,
+    "perRowMs": 0.04,
+    "joinWeight": 4
+  },
+  "before": [
+    {
+      "label": "list + unread stats",
+      "queries": 2,
+      "rowsReturned": 800,
+      "elapsedMs": 131.8,
+      "simulatedMs": 131
+    },
+    {
+      "label": "open 8 quoted threads",
+      "queries": 200,
+      "rowsReturned": 288,
+      "elapsedMs": 234.3,
+      "simulatedMs": 312.5
+    },
+    {
+      "label": "search Zebediah",
+      "queries": 1,
+      "rowsReturned": 400,
+      "elapsedMs": 66.7,
+      "simulatedMs": 65.5
+    }
+  ],
+  "afterColdCache": [
+    {
+      "label": "list + unread stats",
+      "queries": 2,
+      "rowsReturned": 600,
+      "elapsedMs": 52.4,
+      "simulatedMs": 51
+    },
+    {
+      "label": "open 8 quoted threads",
+      "queries": 32,
+      "rowsReturned": 232,
+      "elapsedMs": 50.3,
+      "simulatedMs": 58.2
+    },
+    {
+      "label": "search Zebediah",
+      "queries": 2,
+      "rowsReturned": 2,
+      "elapsedMs": 6.3,
+      "simulatedMs": 3.2
+    }
+  ],
+  "afterWarmCache": [
+    {
+      "label": "list + unread stats",
+      "queries": 0,
+      "rowsReturned": 0,
+      "elapsedMs": 0.2,
+      "simulatedMs": 0
+    },
+    {
+      "label": "open 8 quoted threads",
+      "queries": 0,
+      "rowsReturned": 0,
+      "elapsedMs": 0.4,
+      "simulatedMs": 0
+    },
+    {
+      "label": "search Zebediah",
+      "queries": 0,
+      "rowsReturned": 0,
+      "elapsedMs": 0.1,
+      "simulatedMs": 0
+    }
+  ],
+  "afterInvalidation": {
+    "label": "list after a new message invalidates the cache",
+    "queries": 1,
+    "rowsReturned": 200,
+    "elapsedMs": 33.7,
+    "simulatedMs": 33.5
+  }
+}

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 const STATUS_RANK: Record<string, number> = {
   sending: 0,
@@ -76,6 +77,8 @@ export async function POST(request: NextRequest) {
       console.error('[baileys-status] update failed', error)
       return NextResponse.json({ error: 'Failed to update status' }, { status: 500 })
     }
+
+    invalidateInboxCache()
 
     return NextResponse.json({
       success: true,

@@ -1,5 +1,6 @@
 // API functions for contacts management
 import { createClient } from '@/lib/supabase/client'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 /**
  * Update contact information including custom fields
@@ -36,6 +37,8 @@ export async function updateContact(
     console.error('Error updating contact:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**

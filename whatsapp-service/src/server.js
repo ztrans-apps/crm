@@ -20,6 +20,7 @@ import healthMonitor from './services/healthMonitor.js'
 import deliveryTracker from './services/deliveryTracker.js'
 import circuitBreaker from './services/circuitBreaker.js'
 import messageDeduplicator from './services/messageDeduplicator.js'
+import { invalidateInboxCache } from './services/inbox-cache-invalidate.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -140,6 +141,7 @@ async function autoSyncMessageStatus() {
 
         if (!updateError) {
           updated++
+          invalidateInboxCache()
           
           // Track delivery status
           deliveryTracker.trackDelivery(message.whatsapp_message_id, statusInfo.status)

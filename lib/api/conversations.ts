@@ -1,6 +1,7 @@
 // API functions for conversations
 import { createClient } from '@/lib/supabase/client'
 import type { ConversationWithRelations, ConversationFilter } from '@/lib/types/chat'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 /**
  * Fetch conversations with filters and search
@@ -109,6 +110,8 @@ export async function markConversationAsRead(
     console.error('Error marking conversation as read:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**
@@ -132,6 +135,8 @@ export async function markConversationAsUnread(
     console.error('Error marking conversation as unread:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**
@@ -159,6 +164,8 @@ export async function closeConversation(
     console.error('Error closing conversation:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**
@@ -184,6 +191,8 @@ export async function reopenConversation(
     console.error('Error reopening conversation:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**
@@ -208,6 +217,8 @@ export async function updateResponseWindow(
     console.error('Error updating response window:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**
@@ -233,6 +244,8 @@ export async function assignConversation(
     console.error('Error assigning conversation:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**
@@ -256,4 +269,6 @@ export async function unassignConversation(
     console.error('Error unassigning conversation:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }

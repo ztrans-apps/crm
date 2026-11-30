@@ -5,6 +5,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { webhookRouter } from './webhook-router.service'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed'
 
@@ -51,6 +52,7 @@ class DeliveryStatusService {
 
       if (updateError) throw updateError
 
+      invalidateInboxCache()
       console.log(`[DeliveryStatus] Updated message ${messageId} to ${status}`)
 
       // Emit webhook event
