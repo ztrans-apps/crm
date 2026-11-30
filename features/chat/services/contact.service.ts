@@ -1,5 +1,6 @@
 // Contact service - handles contact business logic
 import { BaseService } from './base.service'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 export interface ContactMetadata {
   email?: string
@@ -74,6 +75,7 @@ export class ContactService extends BaseService {
         this.handleError(error, 'ContactService.updateContact')
       }
 
+      invalidateInboxCache()
       return data?.[0]
     } catch (error) {
       this.handleError(error, 'ContactService.updateContact')
@@ -112,6 +114,7 @@ export class ContactService extends BaseService {
         this.handleError(error, 'ContactService.updateContactMetadata')
       }
 
+      invalidateInboxCache()
       return data
     } catch (error) {
       this.handleError(error, 'ContactService.updateContactMetadata')
@@ -227,6 +230,7 @@ export class ContactService extends BaseService {
         this.handleError(error, 'ContactService.createContact')
       }
 
+      invalidateInboxCache()
       return data
     } catch (error) {
       this.handleError(error, 'ContactService.createContact')
@@ -347,6 +351,7 @@ export class ContactService extends BaseService {
           this.handleError(error, 'ContactService.updateContactFromWhatsApp')
         }
 
+        invalidateInboxCache()
         return data?.[0]
       }
 

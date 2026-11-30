@@ -1,6 +1,7 @@
 // API functions for labels
 import { createClient } from '@/lib/supabase/client'
 import type { Label, ConversationLabel } from '@/lib/types/chat'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 /**
  * Fetch all labels for a user
@@ -176,6 +177,7 @@ export async function applyLabel(
     throw new Error(error.message)
   }
 
+  invalidateInboxCache()
   return data as ConversationLabel & { label: Label }
 }
 
@@ -198,6 +200,8 @@ export async function removeLabel(
     console.error('Error removing label:', error)
     throw new Error(error.message)
   }
+
+  invalidateInboxCache()
 }
 
 /**

@@ -6,8 +6,8 @@ export abstract class BaseService {
   protected supabase: SupabaseClient
   protected defaultTenantId: string
 
-  constructor() {
-    this.supabase = createClient()
+  constructor(supabaseClient?: SupabaseClient) {
+    this.supabase = supabaseClient ?? createClient()
     this.defaultTenantId = process.env.NEXT_PUBLIC_DEFAULT_TENANT_ID || '00000000-0000-0000-0000-000000000001'
   }
 

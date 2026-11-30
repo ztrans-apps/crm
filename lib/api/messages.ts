@@ -1,5 +1,6 @@
 // API functions for messages
 import { createClient } from '@/lib/supabase/client'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 import type { 
   MessageWithRelations, 
   SendMessageResponse, 
@@ -134,6 +135,8 @@ export async function sendMessage(
         updated_at: new Date().toISOString(),
       })
       .eq('id', conversationId)
+
+    invalidateInboxCache()
 
     return {
       success: true,

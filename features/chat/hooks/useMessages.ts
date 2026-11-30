@@ -4,6 +4,7 @@ import { chatService } from '../services'
 import { messageService } from '../services/message.service'
 import { createClient } from '@/lib/supabase/client'
 import type { MediaAttachment } from '@/lib/types/chat'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 interface UseMessagesProps {
   conversationId: string | null
@@ -349,7 +350,9 @@ export function useMessages({
           filter: `conversation_id=eq.${conversationId}`
         },
         async (payload) => {
-          // Fetch the complete message with relations
+          invalidateInboxCache()
+          // Fetch the complete message with relations. Single-message reads
+          // are not cached, so the open thread still shows this insert now.
           const newMessage = await messageService.getMessage(payload.new.id)
           
           
@@ -377,6 +380,7 @@ export function useMessages({
           filter: `conversation_id=eq.${conversationId}`
         },
         async (payload) => {
+          invalidateInboxCache()
           // Fetch the complete updated message
           const updatedMessage = await messageService.getMessage(payload.new.id)
           

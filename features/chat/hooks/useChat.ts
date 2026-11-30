@@ -4,6 +4,7 @@ import { io, Socket } from 'socket.io-client'
 import { UserRole, canViewConversation, getUserRole } from '@/lib/rbac/chat-permissions'
 import { chatService } from '../services'
 import { createClient } from '@/lib/supabase/client'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 function isSecurePage(): boolean {
   return typeof window !== 'undefined' && window.location.protocol === 'https:'
@@ -29,6 +30,9 @@ export function useChat() {
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
+  const searchQueryRef = useRef(searchQuery)
+  searchQueryRef.current = searchQuery
+  const searchEffectReady = useRef(false)
 
   const selectedConversation = conversations.find(c => c.id === selectedConversationId)
 
@@ -84,8 +88,12 @@ export function useChat() {
       
       if (!currentUserId) return
 
-      // Use service to get conversations
-      const data = await chatService.conversations.getConversations(currentUserId, currentRole)
+      const query = searchQueryRef.current.trim()
+      // Use service to get conversations. Search hits the database so older
+      // chats outside the recent page are still findable.
+      const data = await chatService.conversations.getConversations(currentUserId, currentRole, {
+        searchQuery: query || undefined,
+      })
 
       if (data) {
         // Filter by permission
@@ -126,12 +134,18 @@ export function useChat() {
 
         socketRef.current.on('message', () => {
           clearTimeout(debounceTimer)
-          debounceTimer = setTimeout(() => loadConversations(), 500)
+          debounceTimer = setTimeout(() => {
+            invalidateInboxCache()
+            loadConversations()
+          }, 500)
         })
 
         socketRef.current.on('message_status', () => {
           clearTimeout(debounceTimer)
-          debounceTimer = setTimeout(() => loadConversations(), 500)
+          debounceTimer = setTimeout(() => {
+            invalidateInboxCache()
+            loadConversations()
+          }, 500)
         })
       } catch {
         // Silent fail — Realtime still handles DB updates
@@ -152,7 +166,10 @@ export function useChat() {
         },
         () => {
           clearTimeout(debounceTimer)
-          debounceTimer = setTimeout(() => loadConversations(), 300)
+          debounceTimer = setTimeout(() => {
+            invalidateInboxCache()
+            loadConversations()
+          }, 300)
         }
       )
       .on(
@@ -164,7 +181,10 @@ export function useChat() {
         },
         () => {
           clearTimeout(debounceTimer)
-          debounceTimer = setTimeout(() => loadConversations(), 300)
+          debounceTimer = setTimeout(() => {
+            invalidateInboxCache()
+            loadConversations()
+          }, 300)
         }
       )
       .subscribe()
@@ -188,6 +208,24 @@ export function useChat() {
     }
   }, [userId, userRole])
 
+  // Debounced inbox search. The first run is skipped because initializeChat
+  // already loaded the list; this only refetches when the query changes.
+  useEffect(() => {
+    if (!searchEffectReady.current) {
+      searchEffectReady.current = true
+      return
+    }
+    const handle = setTimeout(() => {
+      if (userId) loadConversations(userId, userRole)
+    }, 250)
+    return () => clearTimeout(handle)
+  }, [searchQuery, userId, userRole, loadConversations])
+
+  const refreshConversations = useCallback(async () => {
+    invalidateInboxCache()
+    await loadConversations()
+  }, [loadConversations])
+
   return {
     conversations,
     filteredConversations,
@@ -200,6 +238,6 @@ export function useChat() {
     searchQuery,
     setSearchQuery,
     loading,
-    refreshConversations: loadConversations,
+    refreshConversations,
   }
 }

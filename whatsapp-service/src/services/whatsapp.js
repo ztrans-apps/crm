@@ -14,6 +14,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { dirname } from 'path'
 import { supabase } from '../config/supabase.js'
+import { invalidateInboxCache } from './inbox-cache-invalidate.js'
 import reconnectManager from './reconnect-manager.js'
 import sessionManager from './session-manager.js'
 import sessionStateRegistry from './session-state-registry.js'
@@ -519,6 +520,7 @@ class BaileysWhatsAppService {
                 .from('messages')
                 .update({ status })
                 .eq('whatsapp_message_id', update.key.id)
+              invalidateInboxCache()
             } else {
               await this.forwardMessageStatusToCrm(sessionId, update.key.id, status)
             }
@@ -2095,6 +2097,7 @@ class BaileysWhatsAppService {
       // Save message
       if (!conversation || !conversation.id) {
         console.error('  ❌ Cannot save message: conversation is null or has no ID')
+        invalidateInboxCache()
         return
       }
       
@@ -2131,6 +2134,8 @@ class BaileysWhatsAppService {
       await supabase
         .from('messages')
         .insert(messageData)
+
+      invalidateInboxCache()
 
       console.log('[Baileys] message saved', {
         id: messageData.whatsapp_message_id,
@@ -2306,6 +2311,7 @@ class BaileysWhatsAppService {
               })
               .eq('id', conversationId)
 
+            invalidateInboxCache()
           }
         } catch (fallbackError) {
           console.error('  ❌ Fallback also failed:', fallbackError)

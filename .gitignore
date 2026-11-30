@@ -39,6 +39,9 @@ yarn-error.log*
 .wwebjs_cache/
 .baileys_auth/
 
+# In-process Inbox cache generation file
+.inbox-cache/
+
 # WhatsApp service runtime files
 whatsapp-service.pid
 whatsapp-service.log

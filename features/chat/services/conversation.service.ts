@@ -2,12 +2,38 @@
 import { BaseService } from './base.service'
 import type { UserRole } from '@/lib/rbac/chat-permissions'
 import { canViewConversation } from '@/lib/rbac/chat-permissions'
+import {
+  inboxCacheKey,
+  inboxListLimit,
+  invalidateInboxCache,
+  sanitizeInboxSearch,
+  withInboxCache,
+} from '@/lib/cache/inbox-cache'
 
 export interface ConversationFilters {
   status?: 'open' | 'closed'
   assignedTo?: string | null
   workflowStatus?: 'incoming' | 'waiting' | 'in_progress' | 'done'
   searchQuery?: string
+  /** Recent chats to return. Defaults to INBOX_LIST_LIMIT (200, max 500). */
+  limit?: number
+  /** Accepted from the API. Row visibility stays with RLS, same as before. */
+  tenantId?: string
+}
+
+const CONVERSATION_LIST_SELECT = `
+  *,
+  contact:contacts!inner(id, name, phone_number, email, metadata),
+  whatsapp_session:whatsapp_sessions(id, phone_number, session_name, status),
+  assigned_agent:profiles!conversations_assigned_to_fkey(id, full_name, email),
+  labels:conversation_labels(
+    id,
+    label:labels(id, name, color)
+  )
+`
+
+function agentVisibilityFilter(userId: string): string {
+  return `and(assigned_to.eq.${userId}),and(assigned_to.is.null,workflow_status.in.(incoming,waiting))`
 }
 
 export class ConversationService extends BaseService {
@@ -19,28 +45,56 @@ export class ConversationService extends BaseService {
     role: UserRole,
     filters?: ConversationFilters
   ) {
+    const limit = filters?.limit ?? inboxListLimit()
+    const search = filters?.searchQuery?.trim() || ''
+    const key = inboxCacheKey(
+      'list',
+      userId,
+      role,
+      filters?.status || '',
+      filters?.assignedTo === undefined ? '' : filters.assignedTo,
+      filters?.workflowStatus || '',
+      search,
+      limit
+    )
+
+    return withInboxCache(key, () => this.queryConversations(userId, role, filters, limit))
+  }
+
+  private async queryConversations(
+    userId: string,
+    role: UserRole,
+    filters: ConversationFilters | undefined,
+    limit: number
+  ) {
     try {
-      this.log('ConversationService', 'Getting conversations', { userId, role, filters })
+      this.log('ConversationService', 'Getting conversations', { userId, role, filters, limit })
+
+      const safeSearch = sanitizeInboxSearch(filters?.searchQuery)
+      let contactIds: string[] = []
+      if (safeSearch) {
+        const { data: matchedContacts, error: contactError } = await this.supabase
+          .from('contacts')
+          .select('id')
+          .or(`name.ilike.%${safeSearch}%,phone_number.ilike.%${safeSearch}%`)
+          .limit(100)
+
+        if (contactError) {
+          this.handleError(contactError, 'ConversationService.getConversations.searchContacts')
+        }
+        contactIds = (matchedContacts || []).map((contact: { id: string }) => contact.id)
+      }
 
       let query = this.supabase
         .from('conversations')
-        .select(`
-          *,
-          contact:contacts!inner(id, name, phone_number, email, metadata),
-          whatsapp_session:whatsapp_sessions(id, phone_number, session_name, status),
-          assigned_agent:profiles!conversations_assigned_to_fkey(id, full_name, email),
-          labels:conversation_labels(
-            id,
-            label:labels(id, name, color)
-          )
-        `)
+        .select(CONVERSATION_LIST_SELECT)
 
       // Apply role-based filtering
       if (role === 'agent') {
         // Agents see:
         // 1. Conversations assigned to them
         // 2. Unassigned conversations (incoming/waiting status only)
-        query = query.or(`and(assigned_to.eq.${userId}),and(assigned_to.is.null,workflow_status.in.(incoming,waiting))`)
+        query = query.or(agentVisibilityFilter(userId))
       }
       // Owners and supervisors see all (no filter)
 
@@ -61,8 +115,16 @@ export class ConversationService extends BaseService {
         query = query.eq('workflow_status', filters.workflowStatus)
       }
 
-      // Order by most recent
-      query = query.order('last_message_at', { ascending: false })
+      if (safeSearch) {
+        const parts = [`last_message.ilike.%${safeSearch}%`]
+        if (contactIds.length > 0) {
+          parts.push(`contact_id.in.(${contactIds.join(',')})`)
+        }
+        query = query.or(parts.join(','))
+      }
+
+      // Newest activity first, bounded so the inbox does not load every chat.
+      query = query.order('last_message_at', { ascending: false }).limit(limit)
 
       const { data, error } = await query
 
@@ -71,17 +133,17 @@ export class ConversationService extends BaseService {
       }
 
       // Filter by permission (additional security layer)
-      const filtered = (data || []).filter(conv => 
+      const filtered = (data || []).filter((conv: any) =>
         canViewConversation(role, userId, conv)
       )
 
-      // Apply search filter in memory (for better performance)
-      if (filters?.searchQuery) {
-        const query = filters.searchQuery.toLowerCase()
-        return filtered.filter(conv =>
-          conv.contact?.name?.toLowerCase().includes(query) ||
-          conv.contact?.phone_number?.includes(query) ||
-          conv.last_message?.toLowerCase().includes(query)
+      // Keep the original substring match on top of the SQL prefilter.
+      if (filters?.searchQuery?.trim()) {
+        const needle = filters.searchQuery.trim().toLowerCase()
+        return filtered.filter((conv: any) =>
+          conv.contact?.name?.toLowerCase().includes(needle) ||
+          conv.contact?.phone_number?.includes(needle) ||
+          conv.last_message?.toLowerCase().includes(needle)
         )
       }
 
@@ -95,28 +157,30 @@ export class ConversationService extends BaseService {
    * Get single conversation by ID
    */
   async getConversationById(conversationId: string) {
-    try {
-      this.log('ConversationService', 'Getting conversation', { conversationId })
+    return withInboxCache(inboxCacheKey('conversation', conversationId), async () => {
+      try {
+        this.log('ConversationService', 'Getting conversation', { conversationId })
 
-      const { data, error } = await this.supabase
-        .from('conversations')
-        .select(`
-          *,
-          contact:contacts!inner(id, name, phone_number, email, metadata),
-          whatsapp_session:whatsapp_sessions(id, phone_number, session_name, status),
-          assigned_agent:profiles!conversations_assigned_to_fkey(id, full_name, email)
-        `)
-        .eq('id', conversationId)
-        .single()
+        const { data, error } = await this.supabase
+          .from('conversations')
+          .select(`
+            *,
+            contact:contacts!inner(id, name, phone_number, email, metadata),
+            whatsapp_session:whatsapp_sessions(id, phone_number, session_name, status),
+            assigned_agent:profiles!conversations_assigned_to_fkey(id, full_name, email)
+          `)
+          .eq('id', conversationId)
+          .single()
 
-      if (error) {
+        if (error) {
+          this.handleError(error, 'ConversationService.getConversationById')
+        }
+
+        return data
+      } catch (error) {
         this.handleError(error, 'ConversationService.getConversationById')
       }
-
-      return data
-    } catch (error) {
-      this.handleError(error, 'ConversationService.getConversationById')
-    }
+    })
   }
 
   /**
@@ -140,6 +204,7 @@ export class ConversationService extends BaseService {
         this.handleError(error, 'ConversationService.markAsRead')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'ConversationService.markAsRead')
@@ -168,6 +233,7 @@ export class ConversationService extends BaseService {
         this.handleError(error, 'ConversationService.closeConversation')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'ConversationService.closeConversation')
@@ -197,6 +263,7 @@ export class ConversationService extends BaseService {
         this.handleError(error, 'ConversationService.pickConversation')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'ConversationService.pickConversation')
@@ -225,6 +292,7 @@ export class ConversationService extends BaseService {
         this.handleError(error, 'ConversationService.assignConversation')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'ConversationService.assignConversation')
@@ -283,6 +351,7 @@ export class ConversationService extends BaseService {
         // Don't throw error, handover already succeeded
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'ConversationService.handoverConversation')
@@ -317,6 +386,7 @@ export class ConversationService extends BaseService {
         this.handleError(error, 'ConversationService.updateWorkflowStatus')
       }
 
+      invalidateInboxCache()
       return true
     } catch (error) {
       this.handleError(error, 'ConversationService.updateWorkflowStatus')
@@ -327,28 +397,46 @@ export class ConversationService extends BaseService {
    * Get conversation statistics
    */
   async getConversationStats(userId: string, role: UserRole) {
-    try {
-      this.log('ConversationService', 'Getting conversation stats', { userId, role })
+    return withInboxCache(inboxCacheKey('unread', userId, role), async () => {
+      try {
+        this.log('ConversationService', 'Getting conversation stats', { userId, role })
 
-      const conversations = await this.getConversations(userId, role)
+        // Slim columns only. The chat list query joins contacts, labels, and
+        // agents; counting from that payload loaded the whole inbox twice.
+        let query = this.supabase
+          .from('conversations')
+          .select('id, status, assigned_to, unread_count, workflow_status, read_status')
 
-      return {
-        total: conversations.length,
-        open: conversations.filter(c => c.status === 'open').length,
-        closed: conversations.filter(c => c.status === 'closed').length,
-        unassigned: conversations.filter(c => !c.assigned_to).length,
-        assigned: conversations.filter(c => c.assigned_to === userId).length,
-        unread: conversations.filter(c => c.unread_count > 0).length,
-        byWorkflowStatus: {
-          incoming: conversations.filter(c => c.workflow_status === 'incoming').length,
-          waiting: conversations.filter(c => c.workflow_status === 'waiting').length,
-          in_progress: conversations.filter(c => c.workflow_status === 'in_progress').length,
-          done: conversations.filter(c => c.workflow_status === 'done').length,
-        },
+        if (role === 'agent') {
+          query = query.or(agentVisibilityFilter(userId))
+        }
+
+        const { data, error } = await query
+
+        if (error) {
+          this.handleError(error, 'ConversationService.getConversationStats')
+        }
+
+        const conversations = data || []
+
+        return {
+          total: conversations.length,
+          open: conversations.filter((c: any) => c.status === 'open').length,
+          closed: conversations.filter((c: any) => c.status === 'closed').length,
+          unassigned: conversations.filter((c: any) => !c.assigned_to).length,
+          assigned: conversations.filter((c: any) => c.assigned_to === userId).length,
+          unread: conversations.filter((c: any) => c.unread_count > 0).length,
+          byWorkflowStatus: {
+            incoming: conversations.filter((c: any) => c.workflow_status === 'incoming').length,
+            waiting: conversations.filter((c: any) => c.workflow_status === 'waiting').length,
+            in_progress: conversations.filter((c: any) => c.workflow_status === 'in_progress').length,
+            done: conversations.filter((c: any) => c.workflow_status === 'done').length,
+          },
+        }
+      } catch (error) {
+        this.handleError(error, 'ConversationService.getConversationStats')
       }
-    } catch (error) {
-      this.handleError(error, 'ConversationService.getConversationStats')
-    }
+    })
   }
 
   /**

@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import type { WebhookMessage, WebhookStatus } from '@/lib/whatsapp/providers/base-provider'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 const WEBHOOK_VERIFY_TOKEN = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || 'your_verify_token'
 
@@ -191,6 +192,8 @@ async function handleIncomingMessage(
       })
       .eq('id', conversationId)
 
+    invalidateInboxCache()
+
     // Trigger chatbot if enabled
     // TODO: Implement chatbot trigger
 
@@ -215,6 +218,8 @@ async function handleStatusUpdate(status: WebhookStatus, supabase: any) {
         updated_at: new Date(parseInt(status.timestamp) * 1000).toISOString(),
       })
       .eq('message_id', status.id)
+
+    invalidateInboxCache()
 
     // If failed, log error
     if (status.status === 'failed' && status.errors) {

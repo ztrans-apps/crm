@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getInboundPreview } from '@/lib/whatsapp/inbound-parse'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 const FALLBACK_TENANT_ID = '00000000-0000-0000-0000-000000000001'
 
@@ -23,6 +24,7 @@ type BridgeLocation = {
  * Receives inbound WhatsApp messages from the VPS Baileys service.
  */
 export async function POST(request: NextRequest) {
+  let inboxDirty = false
   try {
     const bridgeSecret = process.env.WHATSAPP_BRIDGE_SECRET
     if (bridgeSecret) {
@@ -148,6 +150,7 @@ export async function POST(request: NextRequest) {
         .update({ contact_id: contact.id })
         .eq('id', conversation.id)
       conversation.contact_id = contact.id
+      inboxDirty = true
     }
     const lastAt = messageTimestamp
       ? new Date(Number(messageTimestamp) * 1000).toISOString()
@@ -180,6 +183,7 @@ export async function POST(request: NextRequest) {
         console.error('[baileys-incoming] conversation create failed', convError)
         return NextResponse.json({ error: 'Failed to create conversation' }, { status: 500 })
       }
+      inboxDirty = true
 
       // Parallel inbound messages can each insert a room. Keep the oldest open thread.
       const { consolidatePeerConversations } = await import('@/lib/whatsapp/resolve-contact')
@@ -222,6 +226,7 @@ export async function POST(request: NextRequest) {
           convUpdate.workflow_status = 'incoming'
         }
         await supabase.from('conversations').update(convUpdate).eq('id', conversation.id)
+        inboxDirty = true
       }
     } else if (conversation) {
       if (conversation.whatsapp_session_id !== sessionId) {
@@ -243,6 +248,7 @@ export async function POST(request: NextRequest) {
       }
 
       await supabase.from('conversations').update(convUpdate).eq('id', conversation.id)
+      inboxDirty = true
     }
 
     const lidTag = typeof chatLid === 'string' && chatLid.endsWith('@lid') ? chatLid : null
@@ -258,6 +264,7 @@ export async function POST(request: NextRequest) {
         .from('conversations')
         .update({ metadata: { ...prevMeta, whatsapp_lid: lidTag } })
         .eq('id', conversation.id)
+      inboxDirty = true
     }
 
     if (!conversation) {
@@ -365,6 +372,7 @@ export async function POST(request: NextRequest) {
       console.error('[baileys-incoming] message insert failed', msgError)
       return NextResponse.json({ error: 'Failed to save message' }, { status: 500 })
     }
+    inboxDirty = true
 
     return NextResponse.json({
       success: true,
@@ -377,5 +385,7 @@ export async function POST(request: NextRequest) {
       { error: error instanceof Error ? error.message : 'Internal error' },
       { status: 500 }
     )
+  } finally {
+    if (inboxDirty) invalidateInboxCache()
   }
 }

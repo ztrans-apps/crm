@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { sendTextViaBaileys } from '@/lib/whatsapp/direct-send'
 import { normalizeWhatsAppRecipient } from '@/lib/whatsapp/phone'
 import { resolveQuotedContextForBaileys } from '@/lib/whatsapp/quote-context'
+import { invalidateInboxCache } from '@/lib/cache/inbox-cache'
 
 export async function POST(request: NextRequest) {
   try {
@@ -256,6 +257,8 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      invalidateInboxCache()
+
       return NextResponse.json({
         success: true,
         messageId: savedMessage?.id,
@@ -270,6 +273,7 @@ export async function POST(request: NextRequest) {
           .from('messages')
           .update({ status: 'failed', metadata: { error: sendError.message } })
           .eq('id', savedMessage.id)
+        invalidateInboxCache()
       }
 
       throw sendError

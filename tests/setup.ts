@@ -11,6 +11,8 @@ process.env.REDIS_HOST = 'localhost'
 process.env.REDIS_PORT = '6379'
 process.env.WHATSAPP_SERVICE_URL = 'http://localhost:3001'
 process.env.DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001'
+process.env.NEXT_PUBLIC_SUPABASE_URL ||= 'http://127.0.0.1:54321'
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= 'test-anon-key'
 
 // Mock Supabase
 vi.mock('@/lib/supabase/server', () => ({

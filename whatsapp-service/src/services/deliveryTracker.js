@@ -4,6 +4,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { invalidateInboxCache } from './inbox-cache-invalidate.js';
 
 class DeliveryTracker {
   constructor() {
@@ -56,6 +57,8 @@ class DeliveryTracker {
           .from('messages')
           .update(updateData)
           .eq('id', message.dbMessageId);
+
+        invalidateInboxCache()
         
         console.log(`✅ Message ${messageId} status updated to: ${status}`);
         
